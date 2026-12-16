@@ -1,0 +1,12 @@
+prefix_lengths: [2048, 8192, 16384]
+concurrency_levels: [1, 4, 8, 16]
+profiles:
+  rag_shared_prefix:
+    prefix_tokens: 8192
+    num_shared_prefixes: 1
+  long_context_thrash:
+    prefix_tokens: 14000
+    history_tokens_per_turn: 256
+  mixed_burst:
+    prefix_tokens: [2048, 8192, 16384]
+    burst_interval_s: 0.1

@@ -1,0 +1,38 @@
+# Single-node WSL2. Keep retained data small and omit unused exporters.
+alertmanager: {enabled: false}
+kubeEtcd: {enabled: false}
+kubeControllerManager: {enabled: false}
+kubeScheduler: {enabled: false}
+kubeProxy: {enabled: false}
+nodeExporter: {enabled: false}
+kubeStateMetrics: {enabled: false}
+defaultRules: {create: false}
+prometheusOperator:
+  resources:
+    limits: {memory: 96Mi}
+  prometheusConfigReloader:
+    resources:
+      limits: {memory: 32Mi}
+prometheus:
+  prometheusSpec:
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    serviceMonitorNamespaceSelector: {}
+    ruleNamespaceSelector: {}
+    scrapeInterval: 5s
+    evaluationInterval: 15s
+    retention: 4h
+    resources:
+      limits: {memory: 512Mi}
+grafana:
+  defaultDashboardsEnabled: false
+  resources:
+    limits: {memory: 224Mi}
+  sidecar:
+    resources:
+      limits: {memory: 64Mi}
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: monitoring

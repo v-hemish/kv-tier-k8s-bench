@@ -1,0 +1,35 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: kv-tier-slos
+  namespace: monitoring
+  labels:
+    release: kube-prometheus-stack
+spec:
+  groups:
+    - name: kv-tier.slo
+      rules:
+        - alert: HighTTFT
+          expr: >-
+            (histogram_quantile(0.99, sum by (le) (rate(vllm:time_to_first_token_seconds_bucket{namespace="kv-bench"}[2m]))) > 0.5) or (histogram_quantile(0.99, sum by (le) (rate(sglang:time_to_first_token_seconds_bucket{namespace="kv-bench"}[2m]))) > 0.5)
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "P99 TTFT exceeds 500 ms"
+        - alert: HighTPOT
+          expr: >-
+            (histogram_quantile(0.99, sum by (le) (rate(vllm:time_per_output_token_seconds_bucket{namespace="kv-bench"}[2m]))) > 0.05) or (histogram_quantile(0.99, sum by (le) (rate(sglang:inter_token_latency_seconds_bucket{namespace="kv-bench"}[2m]))) > 0.05)
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "P99 TPOT / ITL exceeds 50 ms"
+        - alert: HighKVCacheUsage
+          expr: >-
+            (vllm:kv_cache_usage_perc or vllm:gpu_cache_usage_perc or sglang:token_usage) > 0.9
+          for: 1m
+          labels:
+            severity: warning
+          annotations:
+            summary: "GPU KV cache exceeds 90%"
