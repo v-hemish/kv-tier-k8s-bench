@@ -2,13 +2,31 @@
 engine:
   type: sglang
   replicaCount: 2
-  gpuMemoryUtilization: 0.42
-  shmSize: 8Gi
+  # SGLang profiles a fraction of *remaining* memory on each ordered start.
+  # Bound both pools by token count instead (10,240 x 72 KiB FP8 = 720 MiB).
+  gpuMemoryUtilization: 0.88
+  shmSize: 2Gi
   sglang:
-    hicacheSizeGiB: 6
-    # 2 x (6 + 3) GiB leaves 5 GiB for WSL2, k3s, router and monitoring.
-    hostOverheadGiB: 3
-    extraArgs: ["--disable-decode-cuda-graph", "--disable-prefill-cuda-graph"]
+    image: docker.io/lmsysorg/sglang@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97
+    # Each 9 GiB pod includes runtime, host cache and shared memory.
+    hicacheSizeGiB: 2
+    hostOverheadGiB: 7
+    hostReserveGiB: 2
+    contextLength: 10240
+    extraArgs:
+      # Avoid the 512 MiB FlashInfer workspace per Qwen3 replica.
+      - --attention-backend
+      - triton
+      - --disable-decode-cuda-graph
+      - --disable-prefill-cuda-graph
+      - --kv-cache-dtype
+      - fp8_e4m3
+      - --max-total-tokens
+      - "10240"
+      - --chunked-prefill-size
+      - "512"
+      - --max-running-requests
+      - "4"
 router:
   enabled: true
 routing:

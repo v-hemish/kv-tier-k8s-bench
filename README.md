@@ -36,12 +36,14 @@ The OpenAI endpoint is `http://127.0.0.1:8000/v1/chat/completions`. Helm release
 | Runtime | WSL2 Ubuntu 26.04, CUDA driver interface 13.4. Use sm_120-capable PyTorch, CUDA and AWQ kernels. |
 | CPU / host memory | 16 logical cores, 23 GiB RAM, 8 GiB swap. Discard runs with swap activity. |
 | Single engine | 0.85 GPU memory fraction. SGLang uses 10 GiB host KV and a 16 GiB pod limit in the matrix. |
-| Dual engine | 0.42 fraction and 6 GiB host KV per pod. Two 9 GiB pod limits leave about 5 GiB for WSL2, k3s, monitoring and the router. |
+| Dual engine | Each 9 GiB pod has a 2 GB host KV cache and a 2 GiB shared-memory ceiling. The two limits leave about 5 GiB for WSL2, k3s, monitoring and the router. |
 | Storage | Reuse `HF_HOME` or `~/.cache/huggingface`. Reserve space for model images, JSONL and Nsight traces. |
 
 Time-slicing advertises two schedulable slots on one GPU. It provides no VRAM isolation. Two sets of weights compete with KV blocks and CUDA workspaces. Ordered startup reduces transient allocation spikes. Confirm both engines' actual KV pool sizes before comparing throughput.
 
-**`--mem-fraction-static` free-VRAM caveat** — `0.42 × 2 = 0.84` fits the card on paper, but SGLang sizes its static pool from the GPU memory it measures as *free when it starts*, not from a reserved partition. `engine-1` starts after `engine-0` has already taken roughly 6.7 GiB, so the same 0.42 can leave `engine-1` with a much smaller KV pool than `engine-0`, or with none, in which case SGLang aborts with `Not enough memory`. After each two-replica deploy compare `max_total_num_tokens` in both pods' startup logs (`kubectl --context k3d-kv-tier-bench -n kv-bench logs kv-tier-bench-engine-0 | grep -i max_total_num_tokens`, then the same for `-1`). Lower the fraction or close desktop GPU clients if they differ materially. A cell with an undersized second replica is not a valid A/B result.
+**Two-replica limits on Igris.** SGLang profiles free VRAM at each ordered startup. The dual profile uses `--mem-fraction-static 0.88` with a hard `--max-total-tokens 10240` cap. This bounds each FP8 KV pool to 720 MiB. Triton attention avoids a 512 MiB FlashInfer workspace per pod. Compare `max_total_num_tokens` in both startup logs after deployment. The 10,240-token context supports the 8K smoke workload. For live two-replica sweeps use `--prefix-tokens 2048 8192`. The 15,360-token simulated bucket exceeds this profile's context.
+
+The pinned image reserves 10 GiB before allocating HiCache, which exceeds a pod's entire memory limit. The chart changes that constant to 2 GiB in the container's writable layer before SGLang starts. The cgroup availability check still runs. Recheck the source path, reserve definition and memory headroom when upgrading the image.
 
 ## Offline quickstart
 
