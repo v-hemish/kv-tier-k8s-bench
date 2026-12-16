@@ -2,7 +2,15 @@
 name = "kv-tier-workloads"
 version = "0.1.0"
 requires-python = ">=3.12"
-dependencies = ["httpx", "pyyaml", "numpy", "pytest", "pytest-asyncio", "respx"]
+dependencies = [
+    "httpx",
+    "pyyaml",
+    "numpy",
+    "pytest",
+    "pytest-asyncio",
+    "respx",
+    "matplotlib>=3.11.2",
+]
 
 [tool.pytest.ini_options]
 pythonpath = [".."]
