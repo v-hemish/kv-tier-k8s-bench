@@ -1,0 +1,115 @@
+{{- $e := .Values.engine -}}
+{{- if not (has $e.type (list "vllm" "sglang")) }}{{ fail "engine.type must be vllm or sglang" }}{{ end -}}
+{{- $config := index $e $e.type -}}
+{{- $sg := eq $e.type "sglang" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kv-tier-bench-engine
+  labels:
+    {{- include "engine.selector" . | nindent 4 }}
+spec:
+  replicas: {{ $e.replicaCount }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "engine.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "engine.selector" . | nindent 8 }}
+    spec:
+      runtimeClassName: {{ .Values.runtimeClassName | quote }}
+      containers:
+        - name: engine
+          image: {{ $config.image | quote }}
+          {{- if $sg }}
+          command: ["python3", "-m", "sglang.launch_server"]
+          {{- else }}
+          command: ["python3", "-m", "vllm.entrypoints.openai.api_server"]
+          {{- end }}
+          args:
+            {{- if $sg }}
+            - --model-path
+            - {{ $e.model | quote }}
+            - --enable-hierarchical-cache
+            - --hicache-size
+            - {{ $config.hicacheSizeGiB | quote }}
+            - --hicache-write-policy
+            - {{ $config.hicacheWritePolicy | quote }}
+            - --hicache-io-backend
+            - {{ $config.hicacheIoBackend | quote }}
+            - --mem-fraction-static
+            - {{ $config.memFractionStatic | quote }}
+            - --context-length
+            - {{ $config.contextLength | quote }}
+            - --enable-metrics
+            - --tp-size
+            {{- else }}
+            - --model
+            - {{ $e.model | quote }}
+            - --gpu-memory-utilization
+            - {{ $config.gpuMemoryUtilization | quote }}
+            - --max-model-len
+            - {{ $config.maxModelLen | quote }}
+            {{- if $config.enablePrefixCaching }}
+            - --enable-prefix-caching
+            {{- else }}
+            - --no-enable-prefix-caching
+            {{- end }}
+            - --tensor-parallel-size
+            {{- end }}
+            - {{ $e.tensorParallelSize | quote }}
+            - --host
+            - "0.0.0.0"
+            - --port
+            - "8000"
+            {{- range $config.extraArgs }}
+            - {{ . | quote }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: 8000
+          env:
+            - name: HF_HOME
+              value: /root/.cache/huggingface
+            {{- with .Values.hfTokenSecretName }}
+            - name: HF_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ . | quote }}
+                  key: HF_TOKEN
+            {{- end }}
+          resources:
+            {{- range list "requests" "limits" }}
+            {{ . }}:
+              nvidia.com/gpu: 1
+              {{- if $sg }}
+              memory: {{ add $config.hicacheSizeGiB 6 }}Gi
+              {{- end }}
+            {{- end }}
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            failureThreshold: 60
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            timeoutSeconds: 5
+          livenessProbe:
+            httpGet: {path: /health, port: http}
+            timeoutSeconds: 10
+            periodSeconds: 20
+          volumeMounts:
+            - {name: shm, mountPath: /dev/shm}
+            - {name: models, mountPath: /root/.cache/huggingface}
+      volumes:
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ $e.shmSize | quote }}
+        - name: models
+          hostPath:
+            path: {{ .Values.cache.hostPath | quote }}
+            type: DirectoryOrCreate

@@ -1,0 +1,28 @@
+engine:
+  type: vllm
+  replicaCount: 1
+  model: Qwen/Qwen3-8B-AWQ
+  tensorParallelSize: 1
+  shmSize: 8Gi
+  vllm:
+    image: vllm/vllm-openai:latest
+    gpuMemoryUtilization: 0.85
+    maxModelLen: 16384
+    enablePrefixCaching: true
+    extraArgs: []
+  sglang:
+    image: lmsysorg/sglang:latest
+    memFractionStatic: 0.85
+    contextLength: 16384
+    hicacheSizeGiB: 16
+    hicacheWritePolicy: write_through_selective
+    hicacheIoBackend: kernel
+    extraArgs: []
+cache:
+  hostPath: /root/.cache/huggingface
+hfTokenSecretName: "" # Secret key HF_TOKEN
+runtimeClassName: nvidia
+router:
+  enabled: false
+timeSlicing:
+  enabled: false

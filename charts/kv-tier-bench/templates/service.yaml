@@ -1,0 +1,15 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: kv-tier-bench-engine
+  labels:
+    {{- include "engine.selector" . | nindent 4 }}
+spec:
+  type: NodePort
+  selector:
+    {{- include "engine.selector" . | nindent 4 }}
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+      nodePort: 30080

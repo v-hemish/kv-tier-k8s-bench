@@ -1,0 +1,11 @@
+engine:
+  type: sglang
+  shmSize: 20Gi
+  sglang:
+    image: lmsysorg/sglang:latest
+    # 16 GiB plus 6 GiB overhead leaves little room for monitoring.
+    # On 23 GiB WSL2 use --set engine.sglang.hicacheSizeGiB=10
+    # For future two-replica time-slicing use 6 per pod.
+    hicacheSizeGiB: 16
+    hicacheWritePolicy: write_through_selective
+    hicacheIoBackend: kernel

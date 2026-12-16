@@ -1,0 +1,5 @@
+apiVersion: v2
+name: kv-tier-bench
+description: Single-GPU inference and KV cache benchmarks
+version: 0.1.0
+appVersion: "0.1.0"
