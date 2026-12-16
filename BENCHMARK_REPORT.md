@@ -6,6 +6,8 @@
 
 At 8,192 tokens with independent growing histories the model places the vLLM eviction boundary between four and eight sessions. It gives single-engine HiCache the highest qualifying throughput at eight sessions. The two-replica simulation assumes better locality with prefix-aware routing. This assumption needs a live A/B test.
 
+**[DRY-RUN / SIMULATED BASELINE]** Growing history, 8,192 prefix tokens
+
 | Simulated configuration | Largest passing C | Peak qualifying req/s | Peak qualifying output tok/s | P99 TTFT at C8, ms | P99 TPOT at C8, ms |
 |---|---:|---:|---:|---:|---:|
 | vLLM 1× | 8 | 1.670 | 213.703 | 479.2 | 35.2 |
@@ -59,7 +61,7 @@ At 15,360 tokens cold prefill alone takes about 698 ms under the model. Zero qua
 
 The modeled difference is +33.0 percentage points in engine hits and −53.9 ms in P99 TTFT. Router hits reflect mapping reuse. Engine hits reflect actual cached tokens in live operation. For the live A/B, alternate policy order, repeat with independent seeds and compare spillovers and load by backend. Verify both replicas actually serve requests.
 
-**Free-VRAM caveat** — Two SGLang processes with `--mem-fraction-static 0.42` share the same physical GPU. The setting provides no hard partition or guarantee that a second model fits. Check the free-memory reading and startup allocator logs for each rank, particularly after the first process has reserved KV and workspace. Engine versions can account for existing allocations differently. Record the resulting token capacity, desktop usage, swap, OOM events and any reduced context limit. A row with a failed or undersized second replica is invalid for the A/B.
+**Free-VRAM caveat** — Two SGLang processes with `--mem-fraction-static 0.42` share the same physical GPU. The setting provides no hard partition or guarantee that a second model fits. SGLang sizes its static pool from the memory it sees free at startup. Because `podManagementPolicy: OrderedReady` starts `engine-1` only after `engine-0` holds about 6.7 GiB, the second engine can receive a much smaller KV pool than the first or fail with `Not enough memory`. The simulation's 1.6 GiB combined device KV reflects this. Compare `max_total_num_tokens` in both pods' startup logs before accepting any two-replica row. Record the resulting token capacity, desktop usage, swap, OOM events and any reduced context limit. A row with a failed or undersized second replica is invalid for the A/B.
 
 ## PCIe profiling and cudaMemcpyAsync
 

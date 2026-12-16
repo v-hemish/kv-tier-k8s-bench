@@ -95,7 +95,7 @@ lint: helm-lint
 	$(UV) run python -c 'import yaml,json,pathlib; [yaml.safe_load(p.read_text()) for p in pathlib.Path("observability").rglob("*.yaml")]; json.load(open("observability/grafana-dashboards/kv-tier-slo-dashboard.json"))'
 
 clean:
-	rm -rf router/__pycache__ router/tests/__pycache__ router/.pytest_cache workloads/__pycache__ workloads/tests/__pycache__ workloads/.pytest_cache
+	rm -rf scripts/__pycache__ router/__pycache__ router/tests/__pycache__ router/.pytest_cache workloads/__pycache__ workloads/tests/__pycache__ workloads/.pytest_cache
 
 .PHONY: matrix-dry-run matrix-run plots nsys-dry-run nsys-profile
 matrix-dry-run:

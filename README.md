@@ -41,6 +41,8 @@ The OpenAI endpoint is `http://127.0.0.1:8000/v1/chat/completions`. Helm release
 
 Time-slicing advertises two schedulable slots on one GPU. It provides no VRAM isolation. Two sets of weights compete with KV blocks and CUDA workspaces. Ordered startup reduces transient allocation spikes. Confirm both engines' actual KV pool sizes before comparing throughput.
 
+**`--mem-fraction-static` free-VRAM caveat** — `0.42 × 2 = 0.84` fits the card on paper, but SGLang sizes its static pool from the GPU memory it measures as *free when it starts*, not from a reserved partition. `engine-1` starts after `engine-0` has already taken roughly 6.7 GiB, so the same 0.42 can leave `engine-1` with a much smaller KV pool than `engine-0`, or with none, in which case SGLang aborts with `Not enough memory`. After each two-replica deploy compare `max_total_num_tokens` in both pods' startup logs (`kubectl --context k3d-kv-tier-bench -n kv-bench logs kv-tier-bench-engine-0 | grep -i max_total_num_tokens`, then the same for `-1`). Lower the fraction or close desktop GPU clients if they differ materially. A cell with an undersized second replica is not a valid A/B result.
+
 ## Offline quickstart
 
 Run commands from the repository root with Python 3.12+, uv, GNU Make, Bash and Helm on PATH.
@@ -67,9 +69,47 @@ make plots PLOT_ARGS="--input results/$(cat results/last-sim)/matrix_summary.jso
 
 Plot generation creates a full sample only when the input summary is absent. A filtered sweep can leave panels without matching data. See `results/benchmark_tables.md` and `results/plots/` for the tables and four 300 DPI figures.
 
+## Host prerequisites (Ubuntu 26.04 on WSL2)
+
+Run inside WSL2. Docker and the toolkit need systemd as PID 1. If `ps -p 1 -o comm=` does not print `systemd`, add `[boot]` / `systemd=true` to `/etc/wsl.conf` and run `wsl.exe --shutdown` from Windows.
+
+```bash
+# Docker Engine (native, not Docker Desktop)
+sudo apt-get update && sudo apt-get install -y ca-certificates curl gnupg make
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}") stable" \
+  | sudo tee /etc/apt/sources.list.d/docker.list
+sudo apt-get update && sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin
+sudo systemctl enable --now docker
+sudo usermod -aG docker "$USER"   # then open a new WSL shell
+
+# NVIDIA Container Toolkit
+curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey \
+  | sudo gpg --dearmor --yes -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
+curl -fsSL https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list \
+  | sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#' \
+  | sudo tee /etc/apt/sources.list.d/nvidia-container-toolkit.list
+sudo apt-get update && sudo apt-get install -y nvidia-container-toolkit
+sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker
+
+# Nsight Systems CLI (NVIDIA devtools repo; use ubuntu2404 if ubuntu2604 is not published yet)
+rel=ubuntu$(. /etc/os-release && echo "${VERSION_ID//./}")
+curl -fsSL https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/3bf863cc.pub \
+  | sudo gpg --dearmor --yes -o /usr/share/keyrings/nvidia-devtools.gpg
+echo "deb [signed-by=/usr/share/keyrings/nvidia-devtools.gpg] https://developer.download.nvidia.com/devtools/repos/$rel/$(dpkg --print-architecture) /" \
+  | sudo tee /etc/apt/sources.list.d/nvidia-devtools.list
+sudo apt-get update && sudo apt-get install -y nsight-systems-cli
+
+nvidia-smi && nsys --version && scripts/setup_k8s_gpu.sh check
+```
+
+`make nsys-profile` also needs `ENGINE_PYTHON` pointing at a native engine install whose version matches the chart image and supports sm_120.
+
 ## Live Kubernetes quickstart
 
-Enable the Windows NVIDIA driver, WSL2 Docker integration and NVIDIA Container Toolkit. Preflight prints installation commands. Cluster setup installs missing local clients in `~/.local/bin` and mounts the model cache. Confirm the model can be downloaded before a cold start.
+Install the Windows NVIDIA driver only (never a Linux driver inside WSL2), native Docker Engine and the NVIDIA Container Toolkit as described in [Host prerequisites](#host-prerequisites-ubuntu-2604-on-wsl2). Preflight reports anything missing. Cluster setup installs missing local clients in `~/.local/bin` and mounts the model cache. Confirm the model can be downloaded before a cold start.
 
 ```bash
 export PATH="$HOME/.local/bin:$PATH"
@@ -106,7 +146,7 @@ The client measures visible SSE content and reasoning arrivals. TPOT uses server
 
 ## WSL2 Nsight workflow
 
-Use a dedicated WSL2 environment with NVIDIA Nsight Systems CLI, the synced workloads environment, and an engine-specific Python installation. Free the GPU first by stopping the benchmark workloads. The profiler launches a separate single engine on loopback port 18000. It does not attach to an existing Kubernetes pod. Set `ENGINE_PYTHON` to an interpreter containing the chosen engine. Use unique output prefixes because repeated captures overwrite their trace.
+Use a dedicated WSL2 environment with NVIDIA Nsight Systems CLI, the synced workloads environment, and an engine-specific Python installation. Free the GPU first with `helm uninstall kv-bench --kube-context k3d-kv-tier-bench -n kv-bench` (the next `make deploy-*` or `make matrix-run` recreates it). The profiler launches a separate single engine on loopback port 18000. It does not attach to an existing Kubernetes pod. Set `ENGINE_PYTHON` to an interpreter containing the chosen engine. Use unique output prefixes because repeated captures overwrite their trace.
 
 ```bash
 make nsys-dry-run NSYS_ARGS="--engine sglang-hicache --concurrency 8 --prefix-tokens 8192"
