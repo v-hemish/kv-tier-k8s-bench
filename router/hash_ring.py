@@ -9,12 +9,30 @@ def digest(data):
     return blake2b(data, digest_size=16).digest()
 
 
+def text(content):
+    """Canonical text for str or list-of-parts content, so both formats share keys."""
+    if content is None or isinstance(content, str):
+        return content or ""
+    if not isinstance(content, list):
+        raise TypeError("content must be a string or a list of parts")
+    out = []
+    for part in content:
+        if not isinstance(part, dict):
+            raise TypeError("content part must be an object")
+        if part.get("type", "text") == "text":
+            out.append(part["text"])
+        else:  # Non-text parts still change the KV prefix.
+            out.append(json.dumps(part, sort_keys=True, separators=(",", ":")))
+    return "".join(out)
+
+
 def blocks(payload):
     prefix = []
     for message in payload.get("messages", []):
-        if message["role"] in ("system", "user"):
-            prefix.append(message)
-        if message["role"] == "user":
+        role = message["role"]
+        if role in ("system", "developer", "user"):
+            prefix.append([role, text(message.get("content"))])
+        if role == "user":
             break
     raw = json.dumps([payload.get("model"), prefix or payload.get("prompt")],
                      sort_keys=True, ensure_ascii=False, separators=(",", ":")).encode()

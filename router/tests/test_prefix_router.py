@@ -4,6 +4,7 @@ import httpx
 import pytest
 from prometheus_client.parser import text_string_to_metric_families
 
+from router.hash_ring import blocks
 from router.prefix_router import create_app
 
 A, B = "http://a:8000", "http://b:8000"
@@ -75,6 +76,24 @@ async def test_prefix_and_metrics(proxy):
                   backend=target, status="200") == 2
     assert metric(text, "router_prefix_affinity_hits_total") == 1
     assert metric(text, "router_backend_inflight", backend=target) == 0
+    assert sum(pool.loads.values()) == 0
+
+
+def test_content_formats_share_prefix_keys():
+    parts = payload()
+    parts["messages"][0]["content"] = [{"type": "text", "text": "sys"}, {"type": "text", "text": "tem"}]
+    parts["messages"][1]["content"] = [{"type": "text", "text": "hello"}]
+    later = payload(later="ignored")
+    assert blocks(parts) == blocks(payload()) == blocks(later)
+    assert blocks(payload(first="other")) != blocks(payload())
+    with pytest.raises(TypeError):
+        blocks({"messages": [{"role": "user", "content": ["bare"]}]})
+
+
+async def test_invalid_content_is_400(proxy):
+    client, pool, _ = proxy
+    bad = {"messages": [{"role": "user", "content": 3}]}
+    assert (await client.post(CHAT, json=bad)).status_code == 400
     assert sum(pool.loads.values()) == 0
 
 
