@@ -94,13 +94,11 @@ curl -fsSL https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-contai
 sudo apt-get update && sudo apt-get install -y nvidia-container-toolkit
 sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker
 
-# Nsight Systems CLI (NVIDIA devtools repo; use ubuntu2404 if ubuntu2604 is not published yet)
+# Nsight Systems (from NVIDIA CUDA repo matching the 13.4 driver; use ubuntu2404 if needed)
 rel=ubuntu$(. /etc/os-release && echo "${VERSION_ID//./}")
-curl -fsSL https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/3bf863cc.pub \
-  | sudo gpg --dearmor --yes -o /usr/share/keyrings/nvidia-devtools.gpg
-echo "deb [signed-by=/usr/share/keyrings/nvidia-devtools.gpg] https://developer.download.nvidia.com/devtools/repos/$rel/$(dpkg --print-architecture) /" \
-  | sudo tee /etc/apt/sources.list.d/nvidia-devtools.list
-sudo apt-get update && sudo apt-get install -y nsight-systems-cli
+curl -fsSLO "https://developer.download.nvidia.com/compute/cuda/repos/$rel/x86_64/cuda-keyring_1.1-1_all.deb"
+sudo dpkg -i cuda-keyring_1.1-1_all.deb && rm -f cuda-keyring_1.1-1_all.deb
+sudo apt-get update && sudo apt-get install -y cuda-nsight-systems-13-4
 
 nvidia-smi && nsys --version && scripts/setup_k8s_gpu.sh check
 ```
