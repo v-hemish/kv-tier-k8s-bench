@@ -1,0 +1,18 @@
+# Igris: two shares of one 16 GB RTX 5070 Ti. Time-slicing does not isolate VRAM.
+engine:
+  type: sglang
+  replicaCount: 2
+  gpuMemoryUtilization: 0.42
+  shmSize: 8Gi
+  sglang:
+    hicacheSizeGiB: 6
+    # 2 x (6 + 3) GiB leaves 5 GiB for WSL2, k3s, router and monitoring.
+    hostOverheadGiB: 3
+    extraArgs: ["--disable-decode-cuda-graph", "--disable-prefill-cuda-graph"]
+router:
+  enabled: true
+routing:
+  strategy: prefix_aware
+  maxInflightPerPod: 4
+timeSlicing:
+  enabled: true

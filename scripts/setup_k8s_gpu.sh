@@ -103,7 +103,7 @@ kube() { kubectl --context "k3d-$cluster" "$@"; }
 gpu_ready() {
     local count
     count=$(kube get nodes -o jsonpath='{.items[0].status.allocatable.nvidia\.com/gpu}') || return 1
-    [[ $count =~ ^[1-9][0-9]*$ ]]
+    [[ $count =~ ^[1-9][0-9]*$ && ( -z ${1:-} || $count == "$1" ) ]]
 }
 
 monitoring() {
@@ -120,10 +120,38 @@ monitoring() {
     kube get crd servicemonitors.monitoring.coreos.com prometheusrules.monitoring.coreos.com
 }
 
+configure_gpu() {
+    local mode=$1 deadline expected=1
+    local opts=(--reset-values)
+    if [[ $mode == --enable-time-slicing ]]; then
+        expected=2
+        kube apply -f "$root/scripts/gpu-time-slicing.yaml"
+        opts+=(--set config.name=gpu-time-slicing,config.default=two-replicas)
+    fi
+    helm upgrade --install nvidia-device-plugin nvidia-device-plugin \
+        --repo https://nvidia.github.io/k8s-device-plugin --kube-context "k3d-$cluster" \
+        -n kube-system --set runtimeClassName=nvidia "${opts[@]}" --wait --timeout 5m
+    # Helm rolls out a changed pod template. Force a reload if only the
+    # mounted ConfigMap changed and the previous GPU count is still advertised.
+    if ! gpu_ready "$expected"; then
+        kube -n kube-system rollout restart daemonset/nvidia-device-plugin
+    fi
+    kube -n kube-system rollout status daemonset/nvidia-device-plugin --timeout=180s
+    deadline=$((SECONDS+180))
+    until gpu_ready "$expected"; do
+        if (( SECONDS >= deadline )); then
+            error "Expected $expected allocatable GPU slots. Inspect kube-system logs for ds/nvidia-device-plugin."
+            return 1
+        fi
+        sleep 3
+    done
+    echo "Verified $expected allocatable nvidia.com/gpu slot(s)"
+}
+
 up() {
     check_host
     install_clients
-    local cache=${HF_HOME:-$HOME/.cache/huggingface} clusters deadline
+    local cache=${HF_HOME:-$HOME/.cache/huggingface} clusters
     clusters=$(k3d cluster list --no-headers)
     if ! grep -q "^$cluster[[:space:]]" <<<"$clusters"; then
         mkdir -p "$cache"
@@ -139,17 +167,7 @@ up() {
     fi
     kube wait --for=condition=Ready nodes --all --timeout=180s
     kube create namespace kv-bench --dry-run=client -o yaml | kube apply -f -
-    helm upgrade --install nvidia-device-plugin nvidia-device-plugin \
-        --repo https://nvidia.github.io/k8s-device-plugin --kube-context "k3d-$cluster" \
-        -n kube-system --set runtimeClassName=nvidia --wait --timeout 5m
-    deadline=$((SECONDS+180))
-    until gpu_ready; do
-        if (( SECONDS >= deadline )); then
-            error 'No allocatable GPU. Inspect kubectl -n kube-system logs ds/nvidia-device-plugin and kubectl get runtimeclass nvidia.'
-            return 1
-        fi
-        sleep 3
-    done
+    configure_gpu "$1"
     monitoring
 }
 
@@ -164,7 +182,12 @@ case "${1:-}" in
             fi
         done
         exit "$failed" ;;
-    up) up ;;
+    up)
+        case "${2:-}" in
+            ""|--enable-time-slicing|--disable-time-slicing) up "${2:-}" ;;
+            *) error "Unknown up option: $2"; exit 2 ;;
+        esac ;;
+    --enable-time-slicing|--disable-time-slicing) configure_gpu "$1" ;;
     status|down)
         has k3d || { error "Missing k3d. Run $0 check then $0 up."; exit 1; }
         if [[ $1 == down ]]; then
@@ -175,5 +198,5 @@ case "${1:-}" in
             kube wait --for=condition=Ready nodes --all --timeout=5s
             gpu_ready || { error 'No allocatable GPU'; exit 1; }
         fi ;;
-    *) error "Usage: $0 {check|up|down|status}"; exit 2 ;;
+    *) error "Usage: $0 {check|up [--enable-time-slicing]|down|status|--enable-time-slicing|--disable-time-slicing}"; exit 2 ;;
 esac

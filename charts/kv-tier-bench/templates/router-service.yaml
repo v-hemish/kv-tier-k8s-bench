@@ -1,0 +1,32 @@
+{{- if .Values.router.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: kv-tier-bench-router
+  labels:
+    {{- include "router.selector" . | nindent 4 }}
+spec:
+  type: NodePort
+  selector:
+    {{- include "router.selector" . | nindent 4 }}
+  ports:
+    - name: http
+      port: 8000
+      targetPort: http
+      nodePort: 30080
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: kv-tier-bench-router
+  labels:
+    release: kube-prometheus-stack
+spec:
+  namespaceSelector:
+    matchNames: [{{ .Release.Namespace | quote }}]
+  selector:
+    matchLabels:
+      {{- include "router.selector" . | nindent 6 }}
+  endpoints:
+    - {port: http, path: /metrics, interval: 5s}
+{{- end }}
