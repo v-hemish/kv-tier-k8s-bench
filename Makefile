@@ -12,7 +12,7 @@ TWO := $(CHART)/values-2replica-sglang.yaml
 .PHONY: help setup-check check-env cluster-up cluster-down cluster-status deploy-vllm deploy-sglang deploy-timeslicing port-forward smoke test lint helm-lint clean
 
 help:
-	@echo "setup-check check-env cluster-up cluster-down cluster-status deploy-vllm deploy-sglang deploy-sglang-2x-rr deploy-sglang-2x-prefix port-forward smoke test test-router lint helm-lint clean"
+	@echo "setup-check check-env cluster-up cluster-down cluster-status deploy-vllm deploy-sglang deploy-sglang-2x-rr deploy-sglang-2x-prefix port-forward smoke test test-router lint helm-lint matrix-dry-run matrix-run plots nsys-dry-run nsys-profile clean"
 
 setup-check check-env:
 	$(SETUP) check
@@ -88,10 +88,27 @@ helm-lint:
 
 lint: helm-lint
 	bash -n $(SETUP)
+	bash -n scripts/profile_nsys.sh
 	$(ROUTER_UV) lock --check
 	$(ROUTER_UV) run python -m compileall -q router/*.py router/tests
-	$(UV) run python -m compileall -q workloads/*.py workloads/tests
+	$(UV) run python -m compileall -q scripts/*.py workloads/*.py workloads/tests
 	$(UV) run python -c 'import yaml,json,pathlib; [yaml.safe_load(p.read_text()) for p in pathlib.Path("observability").rglob("*.yaml")]; json.load(open("observability/grafana-dashboards/kv-tier-slo-dashboard.json"))'
 
 clean:
 	rm -rf router/__pycache__ router/tests/__pycache__ router/.pytest_cache workloads/__pycache__ workloads/tests/__pycache__ workloads/.pytest_cache
+
+.PHONY: matrix-dry-run matrix-run plots nsys-dry-run nsys-profile
+matrix-dry-run:
+	$(UV) run python scripts/run_matrix.py --dry-run $(MATRIX_ARGS)
+
+matrix-run:
+	$(UV) run python scripts/run_matrix.py $(MATRIX_ARGS)
+
+plots:
+	$(UV) run python scripts/plot_results.py --generate-sample-data $(PLOT_ARGS)
+
+nsys-dry-run:
+	scripts/profile_nsys.sh --dry-run $(NSYS_ARGS)
+
+nsys-profile:
+	scripts/profile_nsys.sh $(NSYS_ARGS)
