@@ -58,7 +58,7 @@ install_clients() (
     if ! has k3d; then
         url=https://github.com/k3d-io/k3d/releases/download/v5.8.3
         curl -fsSLO "$url/k3d-linux-amd64"
-        curl -fsSL "$url/checksums.txt" | grep ' k3d-linux-amd64$' | sha256sum -c -
+        curl -fsSL "$url/checksums.txt" | awk '$2 ~ /(^|\/)k3d-linux-amd64$/ {print $1 "  k3d-linux-amd64"}' | sha256sum -c -
         install -m755 k3d-linux-amd64 "$HOME/.local/bin/k3d"
     fi
     if ! has kubectl; then
@@ -123,6 +123,7 @@ monitoring() {
 configure_gpu() {
     local mode=$1 deadline expected=1
     local opts=(--reset-values)
+    kube label nodes --all nvidia.com/gpu.present=true --overwrite
     if [[ $mode == --enable-time-slicing ]]; then
         expected=2
         kube apply -f "$root/scripts/gpu-time-slicing.yaml"

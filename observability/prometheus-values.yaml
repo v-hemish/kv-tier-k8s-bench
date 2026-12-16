@@ -27,10 +27,10 @@ prometheus:
 grafana:
   defaultDashboardsEnabled: false
   resources:
-    limits: {memory: 224Mi}
+    limits: {memory: 512Mi}
   sidecar:
     resources:
-      limits: {memory: 64Mi}
+      limits: {memory: 128Mi}
     dashboards:
       enabled: true
       label: grafana_dashboard
