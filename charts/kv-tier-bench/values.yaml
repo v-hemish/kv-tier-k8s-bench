@@ -23,6 +23,10 @@ cache:
 hfTokenSecretName: "" # Secret key HF_TOKEN
 runtimeClassName: nvidia
 router:
+  image: kv-tier-router:m2
   enabled: false
 timeSlicing:
   enabled: false
+routing:
+  strategy: prefix_aware
+  maxInflightPerPod: 4

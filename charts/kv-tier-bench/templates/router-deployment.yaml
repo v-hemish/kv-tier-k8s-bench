@@ -1,0 +1,47 @@
+{{- if .Values.router.enabled }}
+{{- if not (has .Values.routing.strategy (list "prefix_aware" "round_robin")) }}
+{{- fail "routing.strategy must be prefix_aware or round_robin" }}
+{{- end }}
+{{- $urls := list }}
+{{- range $i := until (int .Values.engine.replicaCount) }}
+{{- $urls = append $urls (printf "http://kv-tier-bench-engine-%d.kv-tier-bench-engine-headless.%s.svc.cluster.local:8000" $i $.Release.Namespace) }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kv-tier-bench-router
+  labels:
+    {{- include "router.selector" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "router.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "router.selector" . | nindent 8 }}
+    spec:
+      containers:
+        - name: router
+          image: {{ .Values.router.image | quote }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - {name: http, containerPort: 8000}
+          env:
+            - name: BACKEND_URLS
+              value: {{ join "," $urls | quote }}
+            - name: ROUTING_STRATEGY
+              value: {{ .Values.routing.strategy | quote }}
+            - name: MAX_INFLIGHT_PER_POD
+              value: {{ .Values.routing.maxInflightPerPod | quote }}
+          resources:
+            requests: {cpu: 100m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: {port: http}
+            periodSeconds: 10
+{{- end }}

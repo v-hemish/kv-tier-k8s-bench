@@ -5,11 +5,13 @@ metadata:
   labels:
     {{- include "engine.selector" . | nindent 4 }}
 spec:
-  type: NodePort
+  type: {{ ternary "ClusterIP" "NodePort" .Values.router.enabled }}
   selector:
     {{- include "engine.selector" . | nindent 4 }}
   ports:
     - name: http
       port: 8000
       targetPort: http
+      {{- if not .Values.router.enabled }}
       nodePort: 30080
+      {{- end }}

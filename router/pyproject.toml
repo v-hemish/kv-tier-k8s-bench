@@ -1,0 +1,10 @@
+[project]
+name = "kv-tier-router"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["fastapi", "uvicorn", "httpx", "prometheus-client", "pytest", "pytest-asyncio", "respx"]
+
+[tool.pytest.ini_options]
+pythonpath = [".."]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
