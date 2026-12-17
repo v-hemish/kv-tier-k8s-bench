@@ -1,6 +1,18 @@
+[← Back to README](README.md) · [Release v1.0.0](https://github.com/v-hemish/kv-tier-k8s-bench/releases/tag/v1.0.0)
+
 # KV cache tiering and prefix routing on Igris
 
 **[LIVE] Run `live-igris-91daa25`**: 40 deployment cells, 80 profile runs and 2,320 streamed requests with zero request errors. Measured on one RTX 5070 Ti 16 GB under WSL2 on 2026-12-16, plus a Nsight Systems capture of single-replica SGLang HiCache. Each table below comes from `results/matrix_summary.json` (identical to `results/live-igris-91daa25/matrix_summary.json`), `results/benchmark_tables.md` and `results/nsys/sglang-hicache_c8_p8192_*`. Figures are in [`docs/figures/`](docs/figures/), copied from `results/plots/`.
+
+**Contents**
+
+1. [Executive summary](#executive-summary)
+2. [Method and reproducibility](#method-and-reproducibility) · [Deployment tuning](#deployment-tuning-that-made-the-live-run-possible) · [Telemetry](#telemetry-in-run-active-windows-not-post-run-idle-gauges)
+3. [Goodput and SLA pass/fail curves](#goodput-and-sla-passfail-curves)
+4. [Single engine: vLLM vs SGLang HiCache](#single-engine-vllm-vs-sglang-hicache)
+5. [Two-replica routing A/B](#two-replica-routing-ab)
+6. [PCIe profiling and cudaMemcpyAsync](#pcie-profiling-and-cudamemcpyasync)
+7. [Refresh and decision criteria](#refresh-and-decision-criteria)
 
 ## Executive summary
 
@@ -33,12 +45,16 @@
 | Warmup and seeds | Five unmeasured requests per cell. Seeds rotate per cell and profile, so prefixes are never reused across cells |
 | SLA gate | Request passes at TTFT ≤ 500 ms and TPOT ≤ 50 ms. A cell's Goodput counts only if P99 TTFT ≤ 500 ms, P99 TPOT ≤ 50 ms and no request failed |
 
-**Engine pods persisted across cells.** A `helm upgrade` with unchanged values does not restart the pod, so each configuration used a single engine pod for all of its cells (see each cell's `pods.txt`). Seed rotation keeps cache hits within a cell. However, the device and host pools keep stale entries from earlier cells. This is why the HiCache host-tier column reads 93–100% even for small working sets. Treat that column as cumulative pool occupancy, not the cell's own working set.
+> [!WARNING]
+> **Engine pods persisted across cells.** A `helm upgrade` with unchanged values does not restart the pod, so each configuration used a single engine pod for all of its cells (see each cell's `pods.txt`). Seed rotation keeps cache hits within a cell. However, the device and host pools keep stale entries from earlier cells. This is why the HiCache host-tier column reads 93–100% even for small working sets. Treat that column as cumulative pool occupancy, not the cell's own working set.
 
 ### Deployment tuning that made the live run possible
 
-- **Single-replica SGLang: 2 GiB host reserve.** Before sizing HiCache, the pinned SGLang image keeps 10 GiB of host RAM free (`HICACHE_HOST_MEMORY_RESERVE_BYTES`), which exceeds the whole pod limit. The chart lowers this to 2 GiB in the container before launch (`hostReserveGiB: 2`). The cgroup availability check still runs. The matrix passed `HICACHE_GIB=10`, so `--hicache-size 10` allocated 67,817 tokens = 10.0 GB (9.31 GiB) of pinned host KV inside a **17 GiB** pod limit (10 + `hostOverheadGiB: 7`). `values-sglang-hicache.yaml` now records these measured settings. The pod's RLIMIT_MEMLOCK of 64 MiB means the buffer stays pinned but not locked, and SGLang logs a warning at startup.
-- **Two replicas: FP8 KV with a 10,240-token cap (`91daa25`).** SGLang sizes `--mem-fraction-static` from the memory free at each ordered start, so engine-1 saw what engine-0 left behind. Each engine therefore runs with `--mem-fraction-static 0.88` but a hard `--max-total-tokens 10240` and `--kv-cache-dtype fp8_e4m3`. At 72 KiB per token that bounds each pool to 720 MiB. Triton attention replaces FlashInfer, saving a 512 MiB workspace per replica. CUDA graphs are disabled, with `--chunked-prefill-size 512`, `--max-running-requests 4` and context 10,240. Each 9 GiB pod holds a 2 GB HiCache pool (2 + 7 GiB). These settings make P99 TPOT about 25–30 ms at C=1, against 8–10 ms for one engine. Compare two-replica rows with each other, not with single-engine rows.
+> [!NOTE]
+> **Single-replica SGLang: 2 GiB host reserve.** Before sizing HiCache, the pinned SGLang image keeps 10 GiB of host RAM free (`HICACHE_HOST_MEMORY_RESERVE_BYTES`), which exceeds the whole pod limit. The chart lowers this to 2 GiB in the container before launch (`hostReserveGiB: 2`). The cgroup availability check still runs. The matrix passed `HICACHE_GIB=10`, so `--hicache-size 10` allocated 67,817 tokens = 10.0 GB (9.31 GiB) of pinned host KV inside a **17 GiB** pod limit (10 + `hostOverheadGiB: 7`). `values-sglang-hicache.yaml` now records these measured settings. The pod's RLIMIT_MEMLOCK of 64 MiB means the buffer stays pinned but not locked, and SGLang logs a warning at startup.
+
+> [!NOTE]
+> **Two replicas: FP8 KV with a 10,240-token cap (`91daa25`).** SGLang sizes `--mem-fraction-static` from the memory free at each ordered start, so engine-1 saw what engine-0 left behind. Each engine therefore runs with `--mem-fraction-static 0.88` but a hard `--max-total-tokens 10240` and `--kv-cache-dtype fp8_e4m3`. At 72 KiB per token that bounds each pool to 720 MiB. Triton attention replaces FlashInfer, saving a 512 MiB workspace per replica. CUDA graphs are disabled, with `--chunked-prefill-size 512`, `--max-running-requests 4` and context 10,240. Each 9 GiB pod holds a 2 GB HiCache pool (2 + 7 GiB). These settings make P99 TPOT about 25–30 ms at C=1, against 8–10 ms for one engine. Compare two-replica rows with each other, not with single-engine rows.
 
 ### Telemetry: in-run active windows, not post-run idle gauges
 
