@@ -13,6 +13,26 @@ How much multi-turn inference traffic can a 16 GB GPU serve while keeping P99 ti
 | P99 TTFT ≤ 500 ms at ≥ 8,192 tokens | Not met by any configuration: cold prefill takes 1.7–3.5 s |
 | HiCache D2H `cudaMemcpyAsync` (nsys) | 66,387 copies, 4.78 GB, 26.4 GB/s effective, 2.73 µs mean; H2D reloads run as the `hicache_transfer_per_layer` kernel |
 
+### Live results at a glance
+
+![Engine prefix-cache hits and router affinity, prefix-aware vs round-robin, shared 8,192-token context, live run](docs/figures/prefix_routing_hit_rate.png)
+
+*Prefix-aware routing keeps every turn of a session on one replica: engine prefix-cache hits rise from about 50% to 75% at C=1. Round-robin catches up at C≥8, where the per-pod in-flight limit of 4 sends overflow requests to the other replica and router affinity drops to 37.5%.*
+
+![SLA-qualifying Goodput by concurrency, growing history, live run](docs/figures/goodput_slo_curve.png)
+
+*SLA-qualifying Goodput with growing histories. Only C=1 cells pass at 2,048 tokens, and nothing passes at 8,192 or more, where cold prefill alone takes 1.7–3.5 s. With a shared context, vLLM passes up to C=16 (8.94 req/s); that workload isn't shown here.*
+
+![P99 time to first token by concurrency, growing history, 8,192 and 15,360 prefix tokens, live run](docs/figures/ttft_p99_by_concurrency.png)
+
+*P99 TTFT grows with queueing behind long prefills. Every configuration stays above the 500 ms line at 8,192 and 15,360 tokens. Two-replica configs stop at 8,192 tokens because of their 10,240-token cap.*
+
+![Device and host HiCache KV occupancy, growing history, 8,192 prefix tokens, live run](docs/figures/hicache_dram_tier_efficiency.png)
+
+*Active-window peak KV occupancy. Host-tier values are cumulative, because each configuration kept a single engine pod across all its cells (see the report's Method section).*
+
+Full tables and caveats are in [BENCHMARK_REPORT.md](BENCHMARK_REPORT.md).
+
 ## Architecture
 
 ```text

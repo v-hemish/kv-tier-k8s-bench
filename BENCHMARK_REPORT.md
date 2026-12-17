@@ -1,6 +1,6 @@
 # KV cache tiering and prefix routing on Igris
 
-**[LIVE] Run `live-igris-91daa25`**: 40 deployment cells, 80 profile runs and 2,320 streamed requests with zero request errors. Measured on one RTX 5070 Ti 16 GB under WSL2 on 2026-12-16, plus a Nsight Systems capture of single-replica SGLang HiCache. Each table below comes from `results/matrix_summary.json` (identical to `results/live-igris-91daa25/matrix_summary.json`), `results/benchmark_tables.md` and `results/nsys/sglang-hicache_c8_p8192_*`. Figures are in `results/plots/`.
+**[LIVE] Run `live-igris-91daa25`**: 40 deployment cells, 80 profile runs and 2,320 streamed requests with zero request errors. Measured on one RTX 5070 Ti 16 GB under WSL2 on 2026-12-16, plus a Nsight Systems capture of single-replica SGLang HiCache. Each table below comes from `results/matrix_summary.json` (identical to `results/live-igris-91daa25/matrix_summary.json`), `results/benchmark_tables.md` and `results/nsys/sglang-hicache_c8_p8192_*`. Figures are in [`docs/figures/`](docs/figures/), copied from `results/plots/`.
 
 ## Executive summary
 
@@ -67,6 +67,10 @@ Peak qualifying Goodput and the highest concurrency that passes the P99 gate:
 | SGLang 2× prefix-aware | growing | 2,048 | 1 | 0.306 | 39.2 |
 | Every configuration | both | 8,192 and 15,360 | none | 0 | 0 |
 
+![SLA-qualifying Goodput by concurrency, growing history, live run](docs/figures/goodput_slo_curve.png)
+
+*Growing history only. With a shared context, vLLM's pass up to C=16 at 2,048 tokens appears in the tables below.*
+
 Each curve cell below shows: verdict · P99 TTFT / P99 TPOT · share of requests meeting both per-request limits.
 
 **Shared context, 2,048 tokens**
@@ -109,6 +113,8 @@ Each curve cell below shows: verdict · P99 TTFT / P99 TPOT · share of requests
 | vLLM 1× | 15,360 | fail · 3,517 / 10.4 ms · 75% | fail · 15,263 / 41.9 ms · 0% | fail · 32,283 / 41.9 ms · 0% | fail · 67,439 / 41.8 ms · 0% |
 | SGLang HiCache 1× | 15,360 | fail · 3,508 / 12.0 ms · 75% | fail · 15,430 / 64.8 ms · 0% | fail · 34,394 / 71.7 ms · 0% | fail · 69,624 / 72.2 ms · 0% |
 
+![P99 time to first token by concurrency, growing history, 8,192 and 15,360 prefix tokens, live run](docs/figures/ttft_p99_by_concurrency.png)
+
 **Reading the curves.** The repeated 75% is the first turn of each four-turn session: cold prefill exceeds 500 ms, while warm turns pass. At 8,192 tokens and above the cold turn alone takes 1.7–3.5 s, so the aggregate P99 gate cannot pass however well the cache works. A useful next gate would set separate cold-prefill and warm-turn TTFT SLOs. With growing histories at 8,192 tokens and C≥8, queueing behind long prefills pushes P99 TTFT to 15–70 s for every configuration.
 
 ## Single engine: vLLM vs SGLang HiCache
@@ -128,9 +134,15 @@ This is an engine-against-engine comparison: SGLang with HiCache against vLLM wi
 | growing | 15,360 | 4 | 0.0% | 19.7% | 15,263 | 15,430 | 41.9 | 64.8 | 0.227 | 0.364 |
 | growing | 15,360 | 8 | 0.0% | 0.1% | 32,283 | 34,394 | 41.9 | 71.7 | 0.227 | 0.235 |
 
+![Device and host HiCache KV occupancy, growing history, 8,192 prefix tokens, live run](docs/figures/hicache_dram_tier_efficiency.png)
+
+*The host-tier values are cumulative occupancy, not the cell's working set (see Method).*
+
 SGLang's device KV pool holds 48,496–48,569 tokens (FP16, about 6.7 GB); vLLM's pool size was not captured. With growing histories, the working set crosses this boundary between C=4 and C=8 at 8,192 tokens, and between C=1 and C=4 at 15,360 tokens. At that boundary vLLM's hits fall to zero. HiCache keeps 14–20% of hits by reloading pages from its 10 GB (67,817-token) host pool, and serves 14–60% more requests/s. Device plus host capacity (about 116k tokens) would hold the roughly 72k-token working set at 8,192 × C=8. However, the host pool was already 98–100% occupied by stale pages from earlier cells, which likely caps the gain. At C=16 the working set exceeds both tiers, and both engines thrash. SGLang's P99 TPOT is higher in thrashing cells (65–72 ms against 42–68 ms), which is consistent with reload and write-through traffic competing with decode. With a shared context both engines reach 96–98% hits. Here SGLang has lower TPOT and 21–40% higher throughput at C=16 for 8,192 and 15,360 tokens, while vLLM leads at 2,048 tokens.
 
 ## Two-replica routing A/B
+
+![Engine prefix-cache hits and router affinity, prefix-aware vs round-robin, shared 8,192-token context, live run](docs/figures/prefix_routing_hit_rate.png)
 
 Both policies used the same two time-sliced SGLang engines. Only the router's `ROUTING_STRATEGY` differed.
 
