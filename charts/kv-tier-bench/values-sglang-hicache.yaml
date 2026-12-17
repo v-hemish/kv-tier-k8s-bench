@@ -2,10 +2,14 @@ engine:
   type: sglang
   shmSize: 20Gi
   sglang:
-    image: lmsysorg/sglang:latest
-    # 16 GiB plus 6 GiB overhead leaves little room for monitoring.
-    # On 23 GiB WSL2 use --set engine.sglang.hicacheSizeGiB=10
-    # For future two-replica time-slicing use 6 per pod.
+    # Image measured in live-igris-91daa25.
+    image: docker.io/lmsysorg/sglang@sha256:02dea624d027bf1ecd8bbab4638b7c8481f8bb90a882c5b187e609c6b7110c97
+    # PLAN default. 16 + 7 GiB does not fit 23 GiB WSL2: `make deploy-sglang`
+    # and the matrix pass HICACHE_GIB=10 (10 GB pool inside a 17 GiB pod limit).
     hicacheSizeGiB: 16
     hicacheWritePolicy: write_through_selective
     hicacheIoBackend: kernel
+    # The pinned image keeps 10 GiB of host RAM free before sizing HiCache,
+    # more than the pod limit allows. The chart lowers it to 2 GiB at start.
+    hostReserveGiB: 2
+    hostOverheadGiB: 7

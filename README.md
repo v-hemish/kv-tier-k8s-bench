@@ -2,7 +2,16 @@
 
 How much multi-turn inference traffic can a 16 GB GPU serve while keeping P99 time to first token under 500 ms and P99 time per output token under 50 ms? This project compares device-only prefix caching, host DRAM offload, and two routing policies on the same Qwen3-8B-AWQ workload. The gates include equality and require zero request errors.
 
-**Evidence status** — The [benchmark report](BENCHMARK_REPORT.md) contains a simulated baseline. The offline suite checks workload budgets, streaming, routing, metrics, and report generation. GPU results require a live run.
+**Evidence status** — **Live.** The [benchmark report](BENCHMARK_REPORT.md) covers run `live-igris-91daa25`: 40 cells, 80 profile runs and 2,320 streamed requests with zero errors on one RTX 5070 Ti 16 GB, plus a Nsight Systems capture of SGLang HiCache. The offline suite (`make test lint matrix-dry-run plots nsys-dry-run`) still uses the simulated model, and its outputs are labeled `[DRY-RUN / SIMULATED BASELINE]`.
+
+| Live headline | Result |
+|---|---|
+| Prefix-aware vs round-robin routing, 2 replicas, C=1 | Engine prefix-cache hits +25.0 to +26.3 pp (about 47% → 74%) |
+| Prefix-aware vs round-robin, shared 2k context, C=4 | P99 TTFT 880 → 449 ms; Goodput 0.306 → 1.189 req/s (3.9×); the only two-replica pass beyond C=1 |
+| SGLang HiCache vs vLLM, 4 × 15,360-token growing sessions | 19.7% vs 0.0% prefix hits; 0.364 vs 0.227 req/s (+60%) |
+| Best SLA-qualifying Goodput | vLLM, shared 2k, C=16: 8.94 req/s, 1,144 output tok/s, P99 TTFT 481 ms, P99 TPOT 13.3 ms |
+| P99 TTFT ≤ 500 ms at ≥ 8,192 tokens | Not met by any configuration: cold prefill takes 1.7–3.5 s |
+| HiCache D2H `cudaMemcpyAsync` (nsys) | 66,387 copies, 4.78 GB, 26.4 GB/s effective, 2.73 µs mean; H2D reloads run as the `hicache_transfer_per_layer` kernel |
 
 ## Architecture
 
@@ -35,13 +44,13 @@ The OpenAI endpoint is `http://127.0.0.1:8000/v1/chat/completions`. Helm release
 | GPU | GeForce RTX 5070 Ti, 16,303 MiB, Blackwell sm_120. Check free VRAM after desktop allocations. |
 | Runtime | WSL2 Ubuntu 26.04, CUDA driver interface 13.4. Use sm_120-capable PyTorch, CUDA and AWQ kernels. |
 | CPU / host memory | 16 logical cores, 23 GiB RAM, 8 GiB swap. Discard runs with swap activity. |
-| Single engine | 0.85 GPU memory fraction. SGLang uses 10 GiB host KV and a 16 GiB pod limit in the matrix. |
+| Single engine | 0.85 GPU memory fraction. SGLang uses `HICACHE_GIB=10` (67,817 tokens = 10.0 GB pinned host KV) inside a 17 GiB pod limit (10 + `hostOverheadGiB: 7`), with the image's host reserve lowered from 10 to 2 GiB. |
 | Dual engine | Each 9 GiB pod has a 2 GB host KV cache and a 2 GiB shared-memory ceiling. The two limits leave about 5 GiB for WSL2, k3s, monitoring and the router. |
 | Storage | Reuse `HF_HOME` or `~/.cache/huggingface`. Reserve space for model images, JSONL and Nsight traces. |
 
 Time-slicing advertises two schedulable slots on one GPU. It provides no VRAM isolation. Two sets of weights compete with KV blocks and CUDA workspaces. Ordered startup reduces transient allocation spikes. Confirm both engines' actual KV pool sizes before comparing throughput.
 
-**Two-replica limits on Igris.** SGLang profiles free VRAM at each ordered startup. The dual profile uses `--mem-fraction-static 0.88` with a hard `--max-total-tokens 10240` cap. This bounds each FP8 KV pool to 720 MiB. Triton attention avoids a 512 MiB FlashInfer workspace per pod. Compare `max_total_num_tokens` in both startup logs after deployment. The 10,240-token context supports the 8K smoke workload. For live two-replica sweeps use `--prefix-tokens 2048 8192`. The 15,360-token simulated bucket exceeds this profile's context.
+**Two-replica limits on Igris.** SGLang profiles free VRAM at each ordered startup. The dual profile uses `--mem-fraction-static 0.88` with a hard `--max-total-tokens 10240` cap. This bounds each FP8 KV pool to 720 MiB. Triton attention avoids a 512 MiB FlashInfer workspace per pod. Compare `max_total_num_tokens` in both startup logs after deployment. The 10,240-token context supports the 8K smoke workload. For live two-replica sweeps use `--prefix-tokens 2048 8192`. The 15,360-token bucket exceeds this profile's context, so the live grid has 40 cells instead of 48.
 
 The pinned image reserves 10 GiB before allocating HiCache, which exceeds a pod's entire memory limit. The chart changes that constant to 2 GiB in the container's writable layer before SGLang starts. The cgroup availability check still runs. Recheck the source path, reserve definition and memory headroom when upgrading the image.
 
@@ -156,4 +165,4 @@ ENGINE_PYTHON=/path/to/vllm/bin/python scripts/profile_nsys.sh \
   --engine vllm --concurrency 8 --prefix-tokens 8192 --out results/nsys/vllm_c8_p8192
 ```
 
-The wrapper disables CPU sampling and context-switch capture under WSL2, retains the raw CUDA reports and extracts directional copy totals from SQLite. Inspect the timeline for model startup traffic and kernel overlap before attributing copies to cache migration. Run `make cluster-down` when finished with the disposable k3d cluster.
+The wrapper disables CPU sampling and context-switch capture under WSL2, retains the raw CUDA reports and extracts directional copy totals from SQLite. Inspect the timeline for model startup traffic and kernel overlap before attributing copies to cache migration. On Igris, 99.96% of H2D memcpy bytes were weight loading before the first request. With `--hicache-io-backend kernel` (the chart default), HiCache reloads run as the `hicache_transfer_per_layer` kernel and never appear in the memcpy reports. Split the trace by phase, or re-capture with `--hicache-io-backend direct`, before quoting H2D bandwidth. The WSL2 pod and native runs both log an `mlock` warning (RLIMIT_MEMLOCK 64 MiB). The buffer stays pinned, and the measured runs were unaffected. Run `make cluster-down` when finished with the disposable k3d cluster.
